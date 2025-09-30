@@ -2,7 +2,7 @@
 
 A powerful VS Code extension that brings Excel-like table editing capabilities to Markdown files. Edit your markdown tables in a visual, intuitive interface instead of wrestling with pipes and dashes.
 
-![Version](https://img.shields.io/badge/version-1.0.0-blue)
+![Version](https://img.shields.io/badge/version-1.1.0-blue)
 ![VS Code](https://img.shields.io/badge/VS%20Code-^1.74.0-green)
 ![License](https://img.shields.io/badge/license-MIT-brightgreen)
 
@@ -24,9 +24,16 @@ A powerful VS Code extension that brings Excel-like table editing capabilities t
 - `Ctrl+S` or `Cmd+S`: Save changes
 - `Ctrl+Z` or `Cmd+Z`: Undo
 - `Ctrl+Y` or `Cmd+Y`: Redo
+- `Ctrl+R` or `Cmd+R`: Refresh table from Markdown
 - `Tab`: Navigate to next cell
 - `Shift+Tab`: Navigate to previous cell
 - `Enter`: Move down to the next row
+
+### 🔄 Auto-Sync & Refresh
+- **Automatic Synchronization**: Table editor automatically syncs when you edit the Markdown directly
+- **Manual Refresh**: Click the refresh button or press Ctrl+R to manually reload from Markdown
+- **Smart Detection**: Only syncs when changes are made to the table area
+- **Debounced Updates**: Waits 500ms after typing to avoid excessive refreshes
 
 ### 🎨 Professional UI
 - Clean, VS Code-themed interface
@@ -99,6 +106,18 @@ This extension works out of the box with no configuration required.
 - Minimum table size is 1 column x 2 rows (header + data)
 
 ## Release Notes
+
+### 1.1.0
+
+- New: Automatic synchronization when editing Markdown directly
+- New: Manual refresh button with Ctrl+R shortcut
+- Improved: Debounced auto-sync to prevent excessive updates
+- Improved: Smart change detection only syncs table-area changes
+- Fixed: Prevent refresh loops when saving from the editor
+
+### 1.0.2
+
+- Fixed: Markdown file now automatically saves to disk when clicking Save in the table editor
 
 ### 1.0.0
 

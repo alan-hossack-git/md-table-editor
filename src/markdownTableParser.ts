@@ -10,6 +10,60 @@ export interface TableInfo {
 
 export class MarkdownTableParser {
     /**
+     * Find all markdown tables in the document
+     */
+    static findAllTables(document: vscode.TextDocument): TableInfo[] {
+        const tables: TableInfo[] = [];
+        let currentLine = 0;
+        
+        while (currentLine < document.lineCount) {
+            const line = document.lineAt(currentLine);
+            
+            if (this.isTableLine(line.text)) {
+                // Find the full table starting from this line
+                let startLine = currentLine;
+                let endLine = currentLine;
+                
+                // Find end of table
+                while (endLine < document.lineCount - 1 && this.isTableLine(document.lineAt(endLine + 1).text)) {
+                    endLine++;
+                }
+                
+                // Extract table content
+                const lines: string[] = [];
+                for (let i = startLine; i <= endLine; i++) {
+                    lines.push(document.lineAt(i).text);
+                }
+                
+                const content = lines.join('\n');
+                const data = this.parseTableData(lines);
+                
+                if (data.length > 0) {
+                    const range = new vscode.Range(
+                        new vscode.Position(startLine, 0),
+                        new vscode.Position(endLine, document.lineAt(endLine).text.length)
+                    );
+                    
+                    tables.push({
+                        startLine,
+                        endLine,
+                        content,
+                        data,
+                        range
+                    });
+                }
+                
+                // Move to next line after this table
+                currentLine = endLine + 1;
+            } else {
+                currentLine++;
+            }
+        }
+        
+        return tables;
+    }
+    
+    /**
      * Find a markdown table at the given position in the document
      */
     static findTableAtPosition(document: vscode.TextDocument, position: vscode.Position): TableInfo | null {

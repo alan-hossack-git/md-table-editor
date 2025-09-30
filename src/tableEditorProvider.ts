@@ -6,6 +6,9 @@ export class TableEditorProvider {
     private panel: vscode.WebviewPanel | undefined;
     private currentEditor: vscode.TextEditor | undefined;
     private currentTableInfo: TableInfo | undefined;
+    private documentChangeListener: vscode.Disposable | undefined;
+    private refreshDebounceTimer: NodeJS.Timeout | undefined;
+    private isUpdatingFromEditor: boolean = false;
     
     constructor(
         private readonly extensionUri: vscode.Uri
@@ -97,6 +100,11 @@ export class TableEditorProvider {
                                 await this.deleteColumn(this.currentEditor, this.currentTableInfo, message.index);
                             }
                             break;
+                        case 'refreshTable':
+                            if (this.currentEditor && this.currentTableInfo) {
+                                await this.refreshTableFromDocument(this.currentEditor, this.currentTableInfo);
+                            }
+                            break;
                     }
                 },
                 undefined,
@@ -105,12 +113,85 @@ export class TableEditorProvider {
             
             this.panel.onDidDispose(() => {
                 this.panel = undefined;
+                this.disposeChangeListener();
             });
+            
+            // Set up document change listener for auto-sync
+            this.setupDocumentChangeListener(editor);
+        }
+    }
+    
+    private setupDocumentChangeListener(editor: vscode.TextEditor) {
+        // Dispose any existing listener
+        this.disposeChangeListener();
+        
+        // Listen for document changes
+        this.documentChangeListener = vscode.workspace.onDidChangeTextDocument((event) => {
+            // Only process changes for the current document
+            if (event.document !== editor.document) {
+                return;
+            }
+            
+            // Skip if we're the ones making the change
+            if (this.isUpdatingFromEditor) {
+                return;
+            }
+            
+            // Check if changes affect our table area
+            if (!this.currentTableInfo) {
+                return;
+            }
+            
+            const tableStartLine = this.currentTableInfo.startLine;
+            const tableEndLine = this.currentTableInfo.endLine;
+            let tableAreaChanged = false;
+            
+            for (const change of event.contentChanges) {
+                const changeLine = change.range.start.line;
+                // Check if change is within or near the table area (with some buffer)
+                if (changeLine >= tableStartLine - 1 && changeLine <= tableEndLine + 1) {
+                    tableAreaChanged = true;
+                    break;
+                }
+            }
+            
+            if (tableAreaChanged) {
+                // Clear existing timer
+                if (this.refreshDebounceTimer) {
+                    clearTimeout(this.refreshDebounceTimer);
+                }
+                
+                // Set new timer for debounced refresh
+                this.refreshDebounceTimer = setTimeout(() => {
+                    this.autoRefreshTable();
+                }, 500); // 500ms debounce delay
+            }
+        });
+    }
+    
+    private disposeChangeListener() {
+        if (this.documentChangeListener) {
+            this.documentChangeListener.dispose();
+            this.documentChangeListener = undefined;
+        }
+        if (this.refreshDebounceTimer) {
+            clearTimeout(this.refreshDebounceTimer);
+            this.refreshDebounceTimer = undefined;
+        }
+    }
+    
+    private async autoRefreshTable() {
+        if (this.currentEditor && this.currentTableInfo) {
+            await this.refreshTableFromDocument(this.currentEditor, this.currentTableInfo, true);
         }
     }
     
     private async updateTable(editor: vscode.TextEditor, tableInfo: TableInfo, newData: string[][]) {
         const newMarkdown = MarkdownTableParser.dataToMarkdown(newData);
+        
+        // Set flag to prevent auto-refresh from our own changes
+        this.isUpdatingFromEditor = true;
+        
         const editSuccess = await editor.edit(editBuilder => {
             editBuilder.replace(tableInfo.range, newMarkdown);
         });
@@ -119,6 +200,11 @@ export class TableEditorProvider {
         if (editSuccess) {
             await editor.document.save();
         }
+        
+        // Reset flag after a short delay
+        setTimeout(() => {
+            this.isUpdatingFromEditor = false;
+        }, 100);
         
         // Update the webview with success message
         if (this.panel) {
@@ -163,6 +249,40 @@ export class TableEditorProvider {
                 command: 'deleteColumnFromTable', 
                 index: index 
             });
+        }
+    }
+    
+    private async refreshTableFromDocument(editor: vscode.TextEditor, tableInfo: TableInfo, isAutoSync: boolean = false) {
+        // Re-parse all tables from the current document
+        const tables = MarkdownTableParser.findAllTables(editor.document);
+        
+        // Find the table at the current position
+        let refreshedTable: TableInfo | undefined;
+        for (const table of tables) {
+            if (table.startLine === tableInfo.startLine || 
+                (table.startLine <= tableInfo.startLine && table.endLine >= tableInfo.startLine)) {
+                refreshedTable = table;
+                break;
+            }
+        }
+        
+        if (refreshedTable) {
+            // Update the current table info
+            this.currentTableInfo = refreshedTable;
+            
+            // Send the refreshed data to the webview
+            if (this.panel) {
+                this.panel.webview.postMessage({ 
+                    command: 'refreshData', 
+                    data: refreshedTable.data,
+                    isAutoSync: isAutoSync 
+                });
+            }
+        } else {
+            // If table not found, show error message (only for manual refresh)
+            if (!isAutoSync && this.panel) {
+                vscode.window.showErrorMessage('Could not find the table in the document. It may have been deleted.');
+            }
         }
     }
     
@@ -475,6 +595,13 @@ export class TableEditorProvider {
         </div>
         
         <div class="toolbar-right">
+            <button class="icon-only" onclick="refreshTable()" id="refreshButton">
+                <span class="icon">⟳</span>
+                <span class="tooltip">Refresh from Markdown (Ctrl+R)</span>
+            </button>
+            
+            <div class="vertical-divider"></div>
+            
             <button class="icon-only" onclick="undo()" id="undoButton">
                 <span class="icon">↶</span>
                 <span class="tooltip">Undo (Ctrl+Z)</span>
@@ -669,6 +796,12 @@ export class TableEditorProvider {
             });
         }
         
+        function refreshTable() {
+            vscode.postMessage({
+                command: 'refreshTable'
+            });
+        }
+        
         function showContextMenu(e, row, col) {
             const menu = document.getElementById('contextMenu');
             menu.style.display = 'block';
@@ -759,13 +892,13 @@ export class TableEditorProvider {
             showStatus('Table reset to original state', 'success');
         }
         
-        function showStatus(message, type) {
+        function showStatus(message, type, duration = 3000) {
             const status = document.getElementById('status');
             status.textContent = message;
             status.className = 'status ' + type;
             setTimeout(() => {
                 status.className = 'status';
-            }, 3000);
+            }, duration);
         }
         
         // Handle messages from extension
@@ -787,6 +920,17 @@ export class TableEditorProvider {
                     break;
                 case 'deleteColumnFromTable':
                     deleteColumnLocal(message.index);
+                    break;
+                case 'refreshData':
+                    tableData = message.data;
+                    originalData = JSON.parse(JSON.stringify(tableData));
+                    renderTable();
+                    // Show different message for auto-sync vs manual refresh
+                    if (message.isAutoSync) {
+                        showStatus('Table synced', 'success', 1500); // Shorter duration for auto-sync
+                    } else {
+                        showStatus('Table refreshed from Markdown', 'success');
+                    }
                     break;
             }
         });
@@ -847,6 +991,9 @@ export class TableEditorProvider {
             } else if (e.ctrlKey && e.key === 'y') {
                 e.preventDefault();
                 redo();
+            } else if (e.ctrlKey && e.key === 'r') {
+                e.preventDefault();
+                refreshTable();
             }
         });
         
